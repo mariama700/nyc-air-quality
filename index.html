@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NYC Air Quality</title>
+
+<!-- Google Fonts: DM Mono for data/numbers, DM Sans for UI text -->
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet" />
+
+<!-- Chart.js: open-source library that draws the line charts -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+
+<style>
+  /* Reset: remove default browser margin/padding from every element */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  /* CSS variables — define the color palette and fonts in one place.
+     Changing a value here updates it everywhere on the page. */
+  :root {
+    --bg: #0a0a0f;           /* near-black page background */
+    --surface: #13131a;      /* card/panel background */
+    --surface2: #1c1c26;     /* slightly lighter surface for hover states */
+    --border: rgba(255,255,255,0.07);   /* very subtle white border */
+    --border2: rgba(255,255,255,0.13);  /* slightly more visible border */
+    --text: #f0eee8;          /* off-white main text */
+    --muted: #7a7890;         /* secondary/label text */
+    --dim: #3a3850;           /* tertiary/hint text */
+    --good: #4ade80;          /* green — good air quality */
+    --moderate: #fbbf24;      /* amber — moderate air quality */
+    --unhealthy: #f87171;     /* red — unhealthy air quality */
+    --radius: 10px;           /* default corner rounding */
+    --font-mono: 'DM Mono', monospace;  /* used for numbers and data labels */
+    --font-sans: 'DM Sans', sans-serif; /* used for UI text */
+  }
+
+  /* Base page styles */
+  html, body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-weight: 300;
+    min-height: 100vh;
+    line-height: 1.5;
+  }
+
+  /* Subtle radial gradients layered on the background for visual depth */
+  body {
+    background-image:
+      radial-gradient(ellipse 60% 40% at 20% 10%, rgba(56,90,180,0.12) 0%, transparent 70%),
+      radial-gradient(ellipse 50% 50% at 80% 80%, rgba(120,60,180,0.08) 0%, transparent 70%);
+  }
+
+  /* Center the content and limit its max width */
+  .page { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.5rem; }
+
+
+  /* ── HEADER ─────────────────────────────────────────── */
+
+  .page-header { margin-bottom: 2.5rem; }
+  .page-header-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+
+  /* Small all-caps label above the main title */
+  .wordmark {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    margin-bottom: 0.75rem;
+  }
+
+  /* Large responsive title — clamp() scales font between 26px and 40px */
+  .page-title {
+    font-size: clamp(26px, 5vw, 40px);
+    font-weight: 300;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+  }
+  .page-title strong { font-weight: 500; }
+
+  /* Animated green dot + "demo data" label */
+  .live-dot {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: 0.6rem;
+  }
+
+  /* The pulsing green circle next to "demo data" */
+  .pulse {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--good);
+    animation: pulse 2s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50%       { opacity: 0.4; transform: scale(0.8); }
+  }
+
+
+  /* ── BOROUGH SWITCHER TAB BAR ───────────────────────── */
+
+  /* Pill-shaped container that holds all five borough buttons */
+  .borough-tabs {
+    display: flex;
+    gap: 2px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 3px;
+    margin-bottom: 2rem;
+    overflow-x: auto;       /* scroll horizontally on small screens */
+    scrollbar-width: none;  /* hide scrollbar on Firefox */
+  }
+  .borough-tabs::-webkit-scrollbar { display: none; } /* hide scrollbar on Chrome */
+
+  /* Individual borough button */
+  .b-btn {
+    flex: 1;
+    min-width: 110px;
+    padding: 10px 8px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 400;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+  }
+  .b-btn:hover  { color: var(--text); background: var(--surface2); }
+  .b-btn.active { color: var(--text); background: var(--surface2); font-weight: 500; }
+
+  /* Tiny PM2.5 reading shown inside each borough tab */
+  .b-btn .b-aqi { font-family: var(--font-mono); font-size: 10px; opacity: 0.7; }
+
+  /* Colored underline accent shown on the active borough */
+  .b-accent { width: 18px; height: 2px; border-radius: 1px; margin-top: 2px; }
+
+
+  /* ── HERO CARD (AQI summary) ────────────────────────── */
+
+  /* Two-column layout: category name on left, big PM2.5 number on right */
+  .hero {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 1rem;
+    align-items: center;
+    margin-bottom: 1.5rem;
+    padding: 1.5rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .hero-label { font-family: var(--font-mono); font-size: 10px; color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 6px; }
+  .hero-category { font-size: 28px; font-weight: 500; letter-spacing: -0.02em; }
+  .hero-desc { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .hero-right { text-align: right; }
+
+  /* The large PM2.5 number displayed prominently */
+  .hero-pm { font-family: var(--font-mono); font-size: 42px; font-weight: 500; line-height: 1; }
+  .hero-pm-label { font-family: var(--font-mono); font-size: 10px; color: var(--muted); letter-spacing: 0.08em; margin-top: 4px; }
+
+
+  /* ── METRIC CARDS (PM2.5, PM10, Ozone, NO₂) ────────── */
+
+  /* Responsive grid — auto-fits as many cards as possible per row */
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin-bottom: 1.5rem;
+  }
+
+  .metric-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem 1.125rem;
+  }
+  .metric-name { font-family: var(--font-mono); font-size: 10px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 6px; }
+  .metric-val  { font-family: var(--font-mono); font-size: 24px; font-weight: 500; }
+  .metric-unit { font-family: var(--font-mono); font-size: 10px; color: var(--dim); }
+
+  /* Thin colored bar showing how close the value is to its safety threshold */
+  .metric-bar { height: 3px; background: var(--border2); border-radius: 2px; margin-top: 10px; overflow: hidden; }
+  .metric-bar-fill { height: 100%; border-radius: 2px; transition: width 0.7s cubic-bezier(0.4,0,0.2,1); }
+
+
+  /* ── CHART CARD ─────────────────────────────────────── */
+
+  .chart-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1.25rem;
+    margin-bottom: 1.5rem;
+  }
+
+  /* Row above the chart: title on left, pollutant toggle buttons on right */
+  .chart-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; gap: 1rem; flex-wrap: wrap; }
+  .chart-title { font-family: var(--font-mono); font-size: 11px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; }
+
+  /* PM2.5 / PM10 / Ozone / NO₂ toggle buttons */
+  .pollutant-tabs { display: flex; gap: 4px; }
+  .p-btn {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 4px 10px;
+    border: 1px solid var(--border2);
+    background: transparent;
+    color: var(--muted);
+    border-radius: 5px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .p-btn:hover  { color: var(--text); }
+  .p-btn.active { color: var(--text); border-color: rgba(255,255,255,0.3); background: var(--surface2); }
+
+  /* Wrapper that gives the Chart.js canvas a fixed height */
+  .chart-wrap { position: relative; width: 100%; height: 180px; }
+
+
+  /* ── FOOTER ─────────────────────────────────────────── */
+
+  .page-footer {
+    margin-top: 2.5rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .footer-note { font-family: var(--font-mono); font-size: 10px; color: var(--dim); letter-spacing: 0.06em; }
+
+
+  /* ── RESPONSIVE: stack hero vertically on small screens ── */
+  @media (max-width: 520px) {
+    .hero { grid-template-columns: 1fr; }
+    .hero-right { text-align: left; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- ── PAGE HEADER ───────────────────────────────────── -->
+  <header class="page-header">
+    <div class="wordmark">NYC Environmental Monitor</div>
+    <div class="page-header-top">
+      <div>
+        <h1 class="page-title">Air Quality<br><strong>Dashboard</strong></h1>
+        <!-- Animated pulse dot signals the data source -->
+        <div class="live-dot"><span class="pulse"></span> Demo data · updated hourly</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ── BOROUGH TAB BAR (built by JS) ─────────────────── -->
+  <nav class="borough-tabs" id="borough-tabs" aria-label="Borough selector"></nav>
+
+  <!-- ── AQI HERO CARD ─────────────────────────────────── -->
+  <section class="hero">
+    <div class="hero-left">
+      <div class="hero-label">Air quality index</div>
+      <!-- Category text and color are set dynamically by JS -->
+      <div class="hero-category" id="hero-cat">—</div>
+      <div class="hero-desc"     id="hero-desc">—</div>
+    </div>
+    <div class="hero-right">
+      <!-- Large PM2.5 reading — color changes with air quality -->
+      <div class="hero-pm"       id="hero-pm">—</div>
+      <div class="hero-pm-label">PM2.5 µg/m³</div>
+    </div>
+  </section>
+
+  <!-- ── METRIC CARDS (injected by JS) ─────────────────── -->
+  <div class="metrics" id="metrics"></div>
+
+  <!-- ── CHART CARD ────────────────────────────────────── -->
+  <div class="chart-card">
+    <div class="chart-top">
+      <!-- Chart title updates to reflect the selected borough + pollutant -->
+      <span class="chart-title" id="chart-title">24-hour trend</span>
+
+      <!-- Pollutant toggle buttons — clicking switches which dataset is drawn -->
+      <div class="pollutant-tabs" id="pollutant-tabs">
+        <button class="p-btn active" data-key="pm25">PM2.5</button>
+        <button class="p-btn"        data-key="pm10">PM10</button>
+        <button class="p-btn"        data-key="ozone">Ozone</button>
+        <button class="p-btn"        data-key="no2">NO₂</button>
+      </div>
+    </div>
+
+    <!-- Chart.js renders its line chart into this <canvas> element -->
+    <div class="chart-wrap">
+      <canvas id="chart" role="img" aria-label="24-hour air quality trend"></canvas>
+    </div>
+  </div>
+
+  <!-- ── FOOTER ────────────────────────────────────────── -->
+  <footer class="page-footer">
+    <span class="footer-note">Data: Open-Meteo Air Quality API (demo)</span>
+    <span class="footer-note" id="footer-time"></span>
+  </footer>
+
+</div><!-- end .page -->
+
+<script>
+  // ── DATA DEFINITIONS ──────────────────────────────────────────────────────
+
+  // Each borough has a display label, a unique accent color, and
+  // baseline pollutant values that reflect real-world differences.
+  // The Bronx is highest (dense traffic), Staten Island is cleanest.
+  const BOROUGHS = {
+    manhattan:    { label:'Manhattan',     color:'#5b8fff', pm25:18, pm10:38, ozone:82,  no2:38 },
+    brooklyn:     { label:'Brooklyn',      color:'#a78bfa', pm25:13, pm10:28, ozone:90,  no2:26 },
+    queens:       { label:'Queens',        color:'#34d399', pm25:11, pm10:24, ozone:95,  no2:22 },
+    bronx:        { label:'The Bronx',     color:'#fb923c', pm25:22, pm10:44, ozone:75,  no2:44 },
+    statenisland: { label:'Staten Island', color:'#facc15', pm25:8,  pm10:18, ozone:102, no2:16 },
+  };
+
+  // Each pollutant has a display label, unit, and a max value
+  // used to calculate what percentage of the safety bar to fill.
+  const POLLUTANTS = {
+    pm25:  { label:'PM2.5',  unit:'µg/m³', max:60  },
+    pm10:  { label:'PM10',   unit:'µg/m³', max:200 },
+    ozone: { label:'Ozone',  unit:'µg/m³', max:300 },
+    no2:   { label:'NO₂',    unit:'µg/m³', max:200 },
+  };
+
+
+  // ── DATA GENERATION ───────────────────────────────────────────────────────
+
+  // Generates a smooth-ish array of fake hourly readings.
+  // Math.sin() with a fixed seed produces the same "random" sequence
+  // every page load, so numbers don't jump around on refresh.
+  function sr(base, amp, len, seed) {
+    return Array.from({ length: len }, (_, i) => {
+      let x = Math.sin(i * 7.3 + seed) * 10000;
+      x = x - Math.floor(x); // keep only the decimal part (0–1)
+      return Math.max(0, +(base + amp * (x - 0.5) * 2).toFixed(1));
+    });
+  }
+
+  // Build an array of 24 human-readable time labels (e.g. "02:00 AM")
+  // going back 23 hours from right now.
+  const now = new Date();
+  const hours = Array.from({ length: 24 }, (_, i) => {
+    const d = new Date(now - (23 - i) * 3600000);
+    return d.toLocaleTimeString('en-US', { hour:'2-digit', minute:'2-digit', hour12:true });
+  });
+
+  // Pre-generate 24 hours of fake data for every borough and pollutant.
+  // Stored in DATA[boroughKey][pollutantKey] = [24 values].
+  const DATA = {};
+  Object.entries(BOROUGHS).forEach(([k, b], idx) => {
+    DATA[k] = {
+      pm25:  sr(b.pm25,  5,  24, idx * 4 + 1),
+      pm10:  sr(b.pm10,  10, 24, idx * 4 + 2),
+      ozone: sr(b.ozone, 18, 24, idx * 4 + 3),
+      no2:   sr(b.no2,   8,  24, idx * 4 + 4),
+    };
+  });
+
+
+  // ── AQI HELPERS ───────────────────────────────────────────────────────────
+
+  // Returns a category label, description, and color based on the
+  // EPA PM2.5 breakpoints (µg/m³).
+  function aqiInfo(pm25) {
+    if (pm25 <= 12)  return { cat:'Good',              desc:'Air quality is satisfactory.',           color:'#4ade80' };
+    if (pm25 <= 35)  return { cat:'Moderate',           desc:'Sensitive groups may be affected.',      color:'#fbbf24' };
+    if (pm25 <= 55)  return { cat:'Unhealthy for some', desc:'Sensitive groups should limit outdoor.', color:'#fb923c' };
+    return                   { cat:'Unhealthy',          desc:'Everyone may begin to be affected.',     color:'#f87171' };
+  }
+
+  // Returns green / amber / red depending on how close a value is to its max.
+  function barColor(v, max) {
+    const r = v / max;
+    return r < 0.3 ? '#4ade80' : r < 0.6 ? '#fbbf24' : '#f87171';
+  }
+
+
+  // ── STATE ─────────────────────────────────────────────────────────────────
+
+  let activeBorough   = 'manhattan'; // which borough tab is selected
+  let activePollutant = 'pm25';      // which pollutant chart is shown
+  let chartInst       = null;        // holds the current Chart.js instance
+
+
+  // ── BOROUGH TAB BUILDER ───────────────────────────────────────────────────
+
+  // Rebuilds the borough tab bar from scratch each time a borough is selected.
+  // Each tab shows the borough name, its current PM2.5 value, and a
+  // colored accent line when active.
+  function buildBoroughTabs() {
+    const container = document.getElementById('borough-tabs');
+    container.innerHTML = Object.entries(BOROUGHS).map(([k, b]) => {
+      const aqi = aqiInfo(DATA[k].pm25[23]); // [23] = most recent hour
+      return `<button class="b-btn${k === activeBorough ? ' active' : ''}" onclick="selectBorough('${k}')">
+        ${b.label}
+        <span class="b-aqi" style="color:${aqi.color}">${DATA[k].pm25[23].toFixed(1)}</span>
+        <span class="b-accent" style="background:${b.color};opacity:${k === activeBorough ? 1 : 0}"></span>
+      </button>`;
+    }).join('');
+  }
+
+
+  // ── MAIN RENDER FUNCTION ──────────────────────────────────────────────────
+
+  // Updates the hero card, metric cards, and chart for the active borough.
+  function render() {
+    const b = BOROUGHS[activeBorough];
+    const d = DATA[activeBorough];
+    const aqi = aqiInfo(d.pm25[23]);
+
+    // Update hero card
+    document.getElementById('hero-cat').textContent  = aqi.cat;
+    document.getElementById('hero-cat').style.color  = aqi.color;
+    document.getElementById('hero-desc').textContent = aqi.desc;
+    document.getElementById('hero-pm').textContent   = d.pm25[23].toFixed(1);
+    document.getElementById('hero-pm').style.color   = aqi.color;
+
+    // Build metric cards — one per pollutant
+    document.getElementById('metrics').innerHTML = Object.entries(POLLUTANTS).map(([k, p]) => {
+      const val = d[k][23]; // current hour value
+      const pct = Math.min(100, (val / p.max) * 100).toFixed(1); // % of safety bar to fill
+      return `<div class="metric-card">
+        <div class="metric-name">${p.label}</div>
+        <div class="metric-val">${val.toFixed(1)} <span class="metric-unit">${p.unit}</span></div>
+        <div class="metric-bar">
+          <div class="metric-bar-fill" style="width:${pct}%;background:${barColor(val, p.max)}"></div>
+        </div>
+      </div>`;
+    }).join('');
+
+    // Update footer timestamp
+    document.getElementById('footer-time').textContent =
+      b.label + ' · ' + now.toLocaleTimeString('en-US', { hour:'2-digit', minute:'2-digit' });
+
+    drawChart();
+  }
+
+
+  // ── CHART DRAWING ─────────────────────────────────────────────────────────
+
+  // Destroys any existing chart and draws a fresh one using Chart.js.
+  // The line color matches the active borough's accent color.
+  function drawChart() {
+    const b = BOROUGHS[activeBorough];
+    const d = DATA[activeBorough];
+    const p = POLLUTANTS[activePollutant];
+
+    // Update the label above the chart
+    document.getElementById('chart-title').textContent =
+      `${p.label} — ${b.label} — 24h (${p.unit})`;
+
+    // Destroy previous chart instance to avoid canvas memory leaks
+    if (chartInst) { chartInst.destroy(); chartInst = null; }
+
+    const ctx = document.getElementById('chart').getContext('2d');
+    chartInst = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: hours,
+        datasets: [{
+          data: d[activePollutant],
+          borderColor: b.color,
+          backgroundColor: b.color + '18', // hex opacity suffix for a faint fill
+          fill: true,
+          tension: 0.45,       // curve smoothing (0 = sharp, 1 = very smooth)
+          pointRadius: 0,      // hide individual data point dots
+          pointHoverRadius: 5, // show dot on hover
+          borderWidth: 1.5,
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false, // lets the chart fill its wrapper div's height
+        plugins: {
+          legend: { display: false }, // hide built-in legend (we don't need it)
+          tooltip: {
+            mode: 'index',
+            intersect: false, // tooltip appears when hovering anywhere on that x position
+            backgroundColor: '#1c1c26',
+            borderColor: 'rgba(255,255,255,0.1)',
+            borderWidth: 1,
+            titleColor: '#7a7890',
+            bodyColor: '#f0eee8',
+            titleFont: { family: 'DM Mono', size: 10 },
+            bodyFont:  { family: 'DM Mono', size: 12 },
+          }
+        },
+        scales: {
+          x: {
+            ticks: { color: '#3a3850', font: { family: 'DM Mono', size: 9 }, maxTicksLimit: 6, autoSkip: true },
+            grid:  { color: 'rgba(255,255,255,0.04)' }
+          },
+          y: {
+            ticks: { color: '#3a3850', font: { family: 'DM Mono', size: 9 } },
+            grid:  { color: 'rgba(255,255,255,0.04)' },
+            beginAtZero: true
+          }
+        }
+      }
+    });
+  }
+
+
+  // ── EVENT HANDLERS ────────────────────────────────────────────────────────
+
+  // Called when a borough tab is clicked — updates state and re-renders.
+  function selectBorough(key) {
+    activeBorough = key;
+    buildBoroughTabs();
+    render();
+  }
+
+  // Listen for clicks on the pollutant toggle buttons (PM2.5 / PM10 / Ozone / NO₂).
+  // Uses event delegation — one listener on the parent instead of one per button.
+  document.getElementById('pollutant-tabs').addEventListener('click', e => {
+    const btn = e.target.closest('.p-btn');
+    if (!btn) return;
+    activePollutant = btn.dataset.key; // read the data-key attribute
+    document.querySelectorAll('.p-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    drawChart();
+  });
+
+
+  // ── INIT ──────────────────────────────────────────────────────────────────
+
+  // Build the tabs and render the default view (Manhattan) on page load.
+  buildBoroughTabs();
+  render();
+</script>
+</body>
+</html>
